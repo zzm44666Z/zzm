@@ -25,7 +25,11 @@
 python -m pip install -r requirements.txt
 ```
 
-依赖清单包含语音识别、语音合成、音频播放、鼠标键盘控制和系统音量控制所需的库。
+依赖清单包含语音识别、语音合成、音频播放、鼠标键盘控制和系统音量控制所需的库。模型文件不包含在仓库中，首次使用时需要执行下面的命令下载到本地。脚本会从国内镜像获取约 75 MB 的模型文件，下载后保存在 `models/faster-whisper-tiny` 目录。
+
+```bash
+python download_model.py
+```
 
 ## 使用方式
 
@@ -108,13 +112,13 @@ $env:VOICE_BOT_LLM_MODEL = "gpt-4o-mini"
 
 ## 技术说明
 
-语音识别部分使用 SpeechRecognition 库调用 Google Web Speech 的公开识别接口，并把识别语言设置为 `zh-CN`。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。意图识别部分在配置密钥后改用大语言模型，请求格式遵循 Chat Completions 接口规范，请求体包含 `model`、`messages`、`temperature` 与 `response_format` 字段，响应内容从 `choices[0].message.content` 读取。大语言模型模块使用标准库的 `urllib.request` 发起请求，因此接入该功能不需要安装额外依赖。
+语音识别部分默认使用本地部署的 faster-whisper tiny 模型，在 CPU 上以 int8 精度运行，录音、重采样和文字转换全部在本机完成，不需要联网。SpeechRecognition 库只负责麦克风采集和环境噪声校准。使用者可以把环境变量 `VOICE_BOT_STT_ENGINE` 设为 `online`，切换回 Google Web Speech 在线识别接口。本地识别的输出会统一转为简体中文，并对小模型常见的同音误识别做关键词纠正。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。意图识别部分在配置密钥后改用大语言模型，请求格式遵循 Chat Completions 接口规范，请求体包含 `model`、`messages`、`temperature` 与 `response_format` 字段，响应内容从 `choices[0].message.content` 读取。大语言模型模块使用标准库的 `urllib.request` 发起请求，因此接入该功能不需要安装额外依赖。
 
 ## 已知限制
 
 下列限制来自相关服务的公开工作方式，属于实际使用时需要留意的客观条件：
 
-1. 语音识别依赖联网服务，录音数据需要发送到 Google 的识别接口，离线环境无法完成识别。
+1. 本地语音识别不需要联网，但 tiny 模型体积最小，对发音清晰度和环境噪声较敏感；识别结果中的繁简转换与同音词纠正只覆盖已配置的常见用词，不保证覆盖所有表达。语音合成仍然依赖 edge-tts 的联网服务，断网时无法播报反馈语。
 2. 语音合成依赖微软 Edge 的在线语音服务，离线环境无法生成语音。
 3. 识别准确率会受到麦克风质量、环境噪声和发音清晰度的影响。
 4. 音量控制功能依赖 Windows 音频设备，没有可用音频设备时会返回错误提示。

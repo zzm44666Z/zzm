@@ -5,4 +5,5 @@ __pycache__/
 venv/
 .env
 screenshots/
+models/
 *.mp3

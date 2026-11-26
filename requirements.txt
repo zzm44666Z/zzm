@@ -1,6 +1,8 @@
-# 语音识别（STT）：Google Web Speech API 支持中文 zh-CN
+# 语音识别（STT）：本地 faster-whisper 离线识别，无需联网
+faster-whisper>=1.2
 SpeechRecognition>=3.10
 PyAudio>=0.2.13
+opencc-python-reimplemented>=0.1.7
 
 # 语音合成（TTS）：微软 Edge 在线语音，中文自然度较高
 edge-tts>=6.1

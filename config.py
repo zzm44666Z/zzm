@@ -8,6 +8,52 @@ import os
 # 语音识别语言代码：zh-CN 表示普通话。
 LANGUAGE = "zh-CN"
 
+# 语音识别后端：local 表示本地离线识别，online 表示在线识别接口。
+# 默认使用 local，因为在线接口需要可访问境外服务。
+STT_ENGINE = os.getenv("VOICE_BOT_STT_ENGINE", "local")
+
+# 本地识别模型目录，指向项目内的 faster-whisper tiny 模型。
+STT_MODEL_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "models", "faster-whisper-tiny"
+)
+
+# 本地模型的运行设备与计算精度，CPU 搭配 int8 在普通电脑上即可运行。
+STT_DEVICE = "cpu"
+STT_COMPUTE_TYPE = "int8"
+STT_BEAM_SIZE = 5
+
+# 简体中文提示词，引导模型输出简体并优先匹配本项目支持的指令用词。
+STT_INITIAL_PROMPT = (
+    "简体中文普通话语音指令：小爱同学，打开记事本，打开计算器，打开百度，"
+    "截图，音量调大，音量调小，静音，你好，帮助，退出。"
+)
+
+# 小模型在同音词上的常见误识别纠错，键为误识别片段，值为正确用词。
+STT_CORRECTIONS = {
+    "小爱同鲜": "小爱同学",
+    "小爱同学": "小爱同学",
+    "同鲜": "同学",
+    "機示本": "记事本",
+    "机示本": "记事本",
+    "飾本": "事本",
+}
+
+# 检查本地识别依赖是否已经安装。
+try:
+    import faster_whisper  # noqa: F401
+
+    STT_LOCAL_AVAILABLE = True
+except ImportError:
+    STT_LOCAL_AVAILABLE = False
+
+# 繁体转简体的转换器，用于规范化本地模型的输出。
+try:
+    from opencc import OpenCC
+
+    STT_CHINESE_CONVERTER = OpenCC("t2s")
+except ImportError:
+    STT_CHINESE_CONVERTER = None
+
 # 单次录音等待用户开口的最长秒数。
 LISTEN_TIMEOUT = 12
 
