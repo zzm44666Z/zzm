@@ -12,6 +12,9 @@ LANGUAGE = "zh-CN"
 # 默认使用 local，因为在线接口需要可访问境外服务。
 STT_ENGINE = os.getenv("VOICE_BOT_STT_ENGINE", "local")
 
+# 默认是否使用直录加自研静音检测。关闭后回退到 SpeechRecognition 的自动断句。
+STT_DIRECT_DEFAULT = os.getenv("VOICE_BOT_STT_DIRECT", "1") == "1"
+
 # 本地识别模型目录，指向项目内的 SenseVoice int8 模型。
 _MODEL_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "models", "sensevoice-int8"
@@ -75,6 +78,11 @@ PUSH_TO_TALK_SECONDS = float(os.getenv("VOICE_BOT_RECORD_SECONDS", "4"))
 
 # 判定“采到声音”的最小峰值；低于该值意味着当前设备可能没有采集到人声。
 MIC_MIN_PEAK = int(os.getenv("VOICE_BOT_MIC_MIN_PEAK", "300"))
+
+# 直录 VAD 的预缓冲时长、静音结束时长和噪声底校准时长，单位为秒。
+MIC_PREROLL_SECONDS = float(os.getenv("VOICE_BOT_MIC_PREROLL", "0.3"))
+MIC_SILENCE_SECONDS = float(os.getenv("VOICE_BOT_MIC_SILENCE", "0.6"))
+MIC_NOISE_CALIBRATION_SECONDS = float(os.getenv("VOICE_BOT_MIC_CALIBRATION", "0.4"))
 
 # edge-tts 提供的中文女声名称（公开可用的语音标识）。
 TTS_VOICE = "zh-CN-XiaoxiaoNeural"

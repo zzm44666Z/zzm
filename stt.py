@@ -121,15 +121,34 @@ class SpeechRecognizer:
             return self._transcribe_online(audio)
         raise RuntimeError(f"未知的语音识别后端：{self.engine}")
 
-    def listen_once(self):
-        """阻塞式监听一次，返回识别到的中文文本。
-
-        当没有检测到语音或听不清时返回 None；当识别后端出错时抛出 RuntimeError。
-        """
+    def listen_once_vad(self):
+        """用 SpeechRecognition 的能量阈值监听一次，保留为兼容通道。"""
         audio = self._record()
         if audio is None:
             return None
         return self.transcribe_audio(audio)
+
+    def listen_until_speech(self, timeout=None):
+        """用直录 VAD 等待一句话，识别后返回中文文本。"""
+        from mic import DirectMic
+
+        audio = DirectMic(self.mic_device).listen(timeout)
+        if audio is None:
+            return None
+        print(
+            f"[直录] 峰值 {DirectMic.peak(audio)}，阈值 {getattr(audio, 'threshold', 0)}，"
+            f"时长 {DirectMic.duration(audio):.2f} 秒，溢出 {getattr(audio, 'overflow_chunks', 0)} 次",
+            flush=True,
+        )
+        if DirectMic.peak(audio) < config.MIC_MIN_PEAK:
+            return None
+        return self.transcribe_audio(audio)
+
+    def listen_once(self):
+        """阻塞式监听一次；默认使用直录 VAD，可通过配置回退到旧通道。"""
+        if config.STT_DIRECT_DEFAULT:
+            return self.listen_until_speech()
+        return self.listen_once_vad()
 
     def record_direct(self, seconds=None):
         """用直录器按固定秒数录音，返回音频对象与峰值。"""

@@ -41,6 +41,8 @@ python download_model.py
 python main.py
 ```
 
+默认语音模式使用直录 VAD。程序先测量环境噪声底，再按自适应阈值等待用户开口，并在检测到连续静音后结束录音。使用者不需要按回车，也不需要卡准录音窗口。若需要回退到旧的自动断句通道，可以设置环境变量 `VOICE_BOT_STT_DIRECT=0`。
+
 在没有麦克风或不便发声的场景中，可以使用文本模式验证指令逻辑：
 
 ```bash
@@ -127,7 +129,7 @@ $env:VOICE_BOT_LLM_MODEL = "gpt-4o-mini"
 
 ## 技术说明
 
-语音识别部分默认使用本地部署的 SenseVoice int8 模型，该模型由阿里通义实验室研发，针对中文识别做过专门优化。在 FunASR 官方公布的 184 段中文测试集上，SenseVoice 的字错率为 8.01%，而 whisper.cpp small 为 22.12%。识别流程在 CPU 上完成，重采样、峰值归一化和文字转换全部在本机执行，不需要联网。普通语音模式仍然使用 SpeechRecognition 采集音频；按键说话模式改用 `mic.py` 中的直录器，通过 PyAudio 按设备原生采样率读取完整音频，避免自动断句截断短指令。使用者可以把环境变量 `VOICE_BOT_STT_ENGINE` 设为 `online`，切换回 Google Web Speech 在线识别接口。本地识别的输出会统一转为简体中文，并对同音误识别做关键词纠正。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。意图识别部分在配置密钥后改用大语言模型，请求格式遵循 Chat Completions 接口规范，请求体包含 `model`、`messages`、`temperature` 与 `response_format` 字段，响应内容从 `choices[0].message.content` 读取。大语言模型模块使用标准库的 `urllib.request` 发起请求，因此接入该功能不需要安装额外依赖。
+语音识别部分默认使用本地部署的 SenseVoice int8 模型，该模型由阿里通义实验室研发，针对中文识别做过专门优化。在 FunASR 官方公布的 184 段中文测试集上，SenseVoice 的字错率为 8.01%，而 whisper.cpp small 为 22.12%。识别流程在 CPU 上完成，重采样、峰值归一化和文字转换全部在本机执行，不需要联网。默认语音模式和按键说话模式都改用 `mic.py` 中的直录器，通过 PyAudio 按设备原生采样率读取完整音频；默认模式另加自适应静音检测，按键模式则按固定秒数整段录音。两种方式都避免自动断句截断短指令。SpeechRecognition 只保留为旧通道，供环境变量 `VOICE_BOT_STT_DIRECT=0` 回退使用。使用者可以把环境变量 `VOICE_BOT_STT_ENGINE` 设为 `online`，切换回 Google Web Speech 在线识别接口。本地识别的输出会统一转为简体中文，并对同音误识别做关键词纠正。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。意图识别部分在配置密钥后改用大语言模型，请求格式遵循 Chat Completions 接口规范，请求体包含 `model`、`messages`、`temperature` 与 `response_format` 字段，响应内容从 `choices[0].message.content` 读取。大语言模型模块使用标准库的 `urllib.request` 发起请求，因此接入该功能不需要安装额外依赖。
 
 ## 已知限制
 
