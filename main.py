@@ -10,7 +10,7 @@ import sys
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from config import CONFIRM_DANGEROUS
+from config import BOT_NAME, CONFIRM_DANGEROUS, WAKE_WORD_ENABLED
 
 
 HELP_TEXT = """支持的语音指令：
@@ -23,6 +23,10 @@ HELP_TEXT = """支持的语音指令：
   7. 系统操作：锁屏（需要语音二次确认）
   8. 对话控制：你好、帮助、退出
 
+唤醒方式：
+  默认直接说指令即可；加 --wake-word 参数后，需要先说“小爱同学”。
+  唤醒词模式下可以说“小爱同学 打开记事本”，也可以单独说“小爱同学”后再下指令。
+
 解析方式：
   --parser auto   模型优先，调用失败时回退规则解析（默认）
   --parser llm    仅使用大语言模型，不回退
@@ -30,6 +34,7 @@ HELP_TEXT = """支持的语音指令：
 
 使用方式：
   语音模式：python main.py
+  唤醒模式：python main.py --wake-word
   文本模式：python main.py --text "打开记事本"
   查看指令：python main.py --list-commands
   显示解析来源：python main.py --text "打开记事本" --show-parser"""
@@ -38,7 +43,13 @@ HELP_TEXT = """支持的语音指令：
 class VoiceBot:
     """协调语音识别、指令解析、操作执行与语音反馈的核心对象。"""
 
-    def __init__(self, voice_enabled=True, parser_mode="auto", show_parser=False):
+    def __init__(
+        self,
+        voice_enabled=True,
+        parser_mode="auto",
+        show_parser=False,
+        wake_word=None,
+    ):
         """初始化机器人；文本模式下不加载麦克风与语音合成模块。"""
         from commands import CommandParser
         from config import (
@@ -58,6 +69,8 @@ class VoiceBot:
         )
         self.parser_mode = parser_mode
         self.show_parser = show_parser
+        self.wake_word_enabled = WAKE_WORD_ENABLED if wake_word is None else wake_word
+        self.awake = not self.wake_word_enabled
         self.use_llm = LLM_ENABLED and self.llm.configured and parser_mode != "rule"
         self.executor = Executor()
         self.voice_enabled = voice_enabled
@@ -85,9 +98,28 @@ class VoiceBot:
                 return Command(action="unknown", reply="模型未能返回有效指令。"), "模型识别"
         return self.rule_parser.parse(text), "规则解析"
 
+    def apply_wake_word(self, text):
+        """在唤醒词模式下处理唤醒逻辑。
+
+        返回值是一个三元组：是否处理、剥离唤醒词后的文本、需要播报的提示。
+        单独说出唤醒词时程序进入待命状态，并播报“我在”。
+        """
+        if not self.wake_word_enabled:
+            return True, text, ""
+        content = text.strip()
+        if content.startswith(BOT_NAME):
+            remainder = content[len(BOT_NAME):].strip(" ，,。！!~")
+            self.awake = True
+            if remainder:
+                return True, remainder, ""
+            return False, "", "我在，请说指令。"
+        if self.awake:
+            return True, content, ""
+        return False, "", ""
+
     def feedback(self, text):
         """在屏幕上打印反馈文本，并在语音模式下同步播报。"""
-        print(f"机器人：{text}", flush=True)
+        print(f"{BOT_NAME}：{text}", flush=True)
         if self.speaker is not None:
             self.speaker.say(text)
 
@@ -134,7 +166,11 @@ class VoiceBot:
 
     def run(self):
         """启动持续语音监听循环。"""
-        self.feedback("您好，语音控制机器人已就绪。请说出指令，或说帮助查看功能。")
+        if self.wake_word_enabled:
+            greeting = f"您好，我是{BOT_NAME}，已就绪。请说“{BOT_NAME}”唤醒我，或直接说出指令。"
+        else:
+            greeting = f"您好，我是{BOT_NAME}，已就绪。请说出指令，或说帮助查看功能。"
+        self.feedback(greeting)
         while True:
             try:
                 text = self.recognizer.listen_once()
@@ -142,14 +178,24 @@ class VoiceBot:
                 self.feedback(f"语音识别出现问题：{exc}")
                 continue
             if not text:
-                print("机器人：未听清，请再说一次。", flush=True)
+                print(f"{BOT_NAME}：未听清，请再说一次。", flush=True)
                 continue
-            if not self.handle(text):
+            should_handle, processed, notice = self.apply_wake_word(text)
+            if notice:
+                self.feedback(notice)
+            if not should_handle:
+                continue
+            if not self.handle(processed):
                 break
 
     def run_text(self, text):
         """在文本模式下执行单条指令。"""
-        self.handle(text)
+        should_handle, processed, notice = self.apply_wake_word(text)
+        if notice:
+            print(f"{BOT_NAME}：{notice}", flush=True)
+        if not should_handle:
+            return
+        self.handle(processed)
 
 
 def main():
@@ -164,6 +210,11 @@ def main():
         help="意图解析方式，默认 auto",
     )
     parser.add_argument("--show-parser", action="store_true", help="显示每条指令的解析来源")
+    parser.add_argument(
+        "--wake-word",
+        action="store_true",
+        help=f"启用{BOT_NAME}唤醒词模式，默认关闭",
+    )
     args = parser.parse_args()
 
     if args.list_commands:
@@ -175,6 +226,7 @@ def main():
             voice_enabled=False,
             parser_mode=args.parser,
             show_parser=args.show_parser,
+            wake_word=args.wake_word,
         ).run_text(args.text)
         return
 
@@ -183,9 +235,10 @@ def main():
             voice_enabled=True,
             parser_mode=args.parser,
             show_parser=args.show_parser,
+            wake_word=args.wake_word,
         ).run()
     except KeyboardInterrupt:
-        print("\n机器人：程序已被用户中断。", flush=True)
+        print(f"\n{BOT_NAME}：程序已被用户中断。", flush=True)
 
 
 if __name__ == "__main__":

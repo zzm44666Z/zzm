@@ -23,6 +23,12 @@ TTS_RATE = "+0%"
 # 危险操作是否需要语音二次确认。
 CONFIRM_DANGEROUS = True
 
+# 机器人的名称，既作为播报时的自称，也作为唤醒词。
+BOT_NAME = "小爱同学"
+
+# 是否默认启用唤醒词模式。开启后需要先说“小爱同学”机器人才响应。
+WAKE_WORD_ENABLED = False
+
 # 是否启用大语言模型意图识别。关闭后程序只使用关键词规则解析。
 LLM_ENABLED = True
 
