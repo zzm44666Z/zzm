@@ -1,0 +1,140 @@
+"""语音控制电脑机器人主程序。
+
+程序运行后持续监听麦克风，把识别到的中文指令解析并交给执行器完成操作。
+"""
+
+import argparse
+import sys
+
+# Windows 控制台默认编码可能不是 UTF-8，这里统一输出编码以避免中文乱码。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+from config import CONFIRM_DANGEROUS
+
+
+HELP_TEXT = """支持的语音指令：
+  1. 打开程序：打开记事本、打开计算器、打开画图、打开资源管理器、打开命令提示符、打开任务管理器
+  2. 打开网站：打开百度、打开谷歌、打开哔哩哔哩、打开知乎、打开腾讯网
+  3. 屏幕截图：截图、截屏
+  4. 音量控制：音量调大、音量调小、音量设为50、静音、取消静音
+  5. 文字输入：输入 你好世界
+  6. 快捷键：复制、粘贴、保存、全选、撤销、搜索、运行
+  7. 系统操作：锁屏（需要语音二次确认）
+  8. 对话控制：你好、帮助、退出
+
+使用方式：
+  语音模式：python main.py
+  文本模式：python main.py --text "打开记事本"
+  查看指令：python main.py --list-commands"""
+
+
+class VoiceBot:
+    """协调语音识别、指令解析、操作执行与语音反馈的核心对象。"""
+
+    def __init__(self, voice_enabled=True):
+        """初始化机器人；文本模式下不加载麦克风与语音合成模块。"""
+        from commands import CommandParser
+        from executor import Executor
+
+        self.parser = CommandParser()
+        self.executor = Executor()
+        self.voice_enabled = voice_enabled
+        self.recognizer = None
+        self.speaker = None
+
+        if voice_enabled:
+            from stt import SpeechRecognizer
+            from tts import Speaker
+
+            self.recognizer = SpeechRecognizer()
+            self.speaker = Speaker()
+
+    def feedback(self, text):
+        """在屏幕上打印反馈文本，并在语音模式下同步播报。"""
+        print(f"机器人：{text}", flush=True)
+        if self.speaker is not None:
+            self.speaker.say(text)
+
+    def confirm_dangerous(self, action_name):
+        """对敏感操作发起语音二次确认，只有明确同意才返回 True。"""
+        self.feedback(f"即将执行{action_name}，请说“确认”以继续。")
+        if self.recognizer is None:
+            return False
+        reply = self.recognizer.listen_once()
+        if not reply:
+            return False
+        return any(word in reply for word in ("确认", "确定", "是的", "继续", "好的"))
+
+    def handle(self, text):
+        """处理一条指令，返回 False 表示应当退出主循环。"""
+        print(f"你：{text}", flush=True)
+        command = self.parser.parse(text)
+
+        if command.action == "exit":
+            self.feedback(command.reply)
+            return False
+        if command.action == "help":
+            print(HELP_TEXT, flush=True)
+            self.feedback("已将功能列表显示在屏幕上。")
+            return True
+        if command.action in ("greet", "unknown"):
+            self.feedback(command.reply)
+            return True
+
+        if command.dangerous and CONFIRM_DANGEROUS:
+            if not self.confirm_dangerous(command.action):
+                self.feedback("已取消该操作。")
+                return True
+
+        try:
+            method = getattr(self.executor, command.action)
+            reply = method(**command.params)
+            self.feedback(reply or "操作已完成。")
+        except Exception as exc:
+            self.feedback(f"操作执行失败：{exc}")
+        return True
+
+    def run(self):
+        """启动持续语音监听循环。"""
+        self.feedback("您好，语音控制机器人已就绪。请说出指令，或说帮助查看功能。")
+        while True:
+            try:
+                text = self.recognizer.listen_once()
+            except RuntimeError as exc:
+                self.feedback(f"语音识别出现问题：{exc}")
+                continue
+            if not text:
+                print("机器人：未听清，请再说一次。", flush=True)
+                continue
+            if not self.handle(text):
+                break
+
+    def run_text(self, text):
+        """在文本模式下执行单条指令。"""
+        self.handle(text)
+
+
+def main():
+    """解析命令行参数并启动对应模式。"""
+    parser = argparse.ArgumentParser(description="语音控制电脑机器人")
+    parser.add_argument("--text", help="文本模式：直接输入指令，无需麦克风")
+    parser.add_argument("--list-commands", action="store_true", help="列出支持的指令")
+    args = parser.parse_args()
+
+    if args.list_commands:
+        print(HELP_TEXT)
+        return
+
+    if args.text:
+        VoiceBot(voice_enabled=False).run_text(args.text)
+        return
+
+    try:
+        VoiceBot(voice_enabled=True).run()
+    except KeyboardInterrupt:
+        print("\n机器人：程序已被用户中断。", flush=True)
+
+
+if __name__ == "__main__":
+    main()

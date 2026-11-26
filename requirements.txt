@@ -1,0 +1,15 @@
+# 语音识别（STT）：Google Web Speech API 支持中文 zh-CN
+SpeechRecognition>=3.10
+PyAudio>=0.2.13
+
+# 语音合成（TTS）：微软 Edge 在线语音，中文自然度较高
+edge-tts>=6.1
+
+# 音频播放：播放 edge-tts 生成的 mp3
+pygame>=2.6
+
+# 电脑操作：鼠标、键盘、截图
+PyAutoGUI>=0.9.54
+
+# Windows 音量控制
+pycaw>=20230407
