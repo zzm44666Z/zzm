@@ -1,5 +1,5 @@
-# 语音识别（STT）：本地 faster-whisper 离线识别，无需联网
-faster-whisper>=1.2
+# 语音识别（STT）：本地 SenseVoice 离线识别，无需联网
+sherpa-onnx>=2.0
 SpeechRecognition>=3.10
 PyAudio>=0.2.13
 opencc-python-reimplemented>=0.1.7

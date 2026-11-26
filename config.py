@@ -12,15 +12,13 @@ LANGUAGE = "zh-CN"
 # 默认使用 local，因为在线接口需要可访问境外服务。
 STT_ENGINE = os.getenv("VOICE_BOT_STT_ENGINE", "local")
 
-# 本地识别模型目录，指向项目内的 faster-whisper tiny 模型。
-STT_MODEL_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "models", "faster-whisper-tiny"
+# 本地识别模型目录，指向项目内的 SenseVoice int8 模型。
+_MODEL_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "models", "sensevoice-int8"
 )
-
-# 本地模型的运行设备与计算精度，CPU 搭配 int8 在普通电脑上即可运行。
-STT_DEVICE = "cpu"
-STT_COMPUTE_TYPE = "int8"
-STT_BEAM_SIZE = 5
+STT_MODEL_PATH = os.path.join(_MODEL_DIR, "model.int8.onnx")
+STT_TOKENS_PATH = os.path.join(_MODEL_DIR, "tokens.txt")
+STT_NUM_THREADS = 2
 
 # 简体中文提示词，引导模型输出简体并优先匹配本项目支持的指令用词。
 STT_INITIAL_PROMPT = (
@@ -40,7 +38,7 @@ STT_CORRECTIONS = {
 
 # 检查本地识别依赖是否已经安装。
 try:
-    import faster_whisper  # noqa: F401
+    import sherpa_onnx  # noqa: F401
 
     STT_LOCAL_AVAILABLE = True
 except ImportError:

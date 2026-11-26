@@ -1,8 +1,8 @@
 """语音识别模块。
 
-本模块把麦克风采集到的声音转换为中文文本。默认使用本地部署的
-faster-whisper 模型完成离线识别，识别过程不依赖外部网络。使用者也可以
-把识别后端切换为在线接口，作为本地模型不可用时的备选方案。
+本模块把麦克风采集到的声音转换为中文文本。默认使用本地部署的 SenseVoice
+模型完成离线识别，该模型针对中文做过优化，识别过程不依赖外部网络。使用者
+也可以把识别后端切换为 faster-whisper 或在线接口。
 """
 
 import speech_recognition as sr
@@ -23,18 +23,19 @@ class SpeechRecognizer:
         self._model = None
 
     def _get_local_model(self):
-        """按需加载本地 faster-whisper 模型，并缓存实例供后续识别复用。"""
+        """按需加载本地 SenseVoice 模型，并缓存实例供后续识别复用。"""
         if self._model is None:
             if not config.STT_LOCAL_AVAILABLE:
                 raise RuntimeError(
-                    "本地识别依赖缺失，请先安装 faster-whisper 并下载模型文件。"
+                    "本地识别依赖缺失，请先安装 sherpa-onnx 并下载模型文件。"
                 )
-            from faster_whisper import WhisperModel
+            from sherpa_onnx import OfflineRecognizer
 
-            self._model = WhisperModel(
-                config.STT_MODEL_PATH,
-                device=config.STT_DEVICE,
-                compute_type=config.STT_COMPUTE_TYPE,
+            self._model = OfflineRecognizer.from_sense_voice(
+                model=config.STT_MODEL_PATH,
+                tokens=config.STT_TOKENS_PATH,
+                use_itn=True,
+                num_threads=config.STT_NUM_THREADS,
             )
         return self._model
 
@@ -57,42 +58,49 @@ class SpeechRecognizer:
         except sr.WaitTimeoutError:
             return None
 
+    def _to_16k(self, samples, source_rate):
+        """把音频重采样到 16 kHz，识别模型只接受该采样率。"""
+        import numpy as np
+
+        target_rate = 16000
+        if source_rate == target_rate:
+            return samples.astype(np.float32)
+        source_count = len(samples)
+        target_count = int(round(source_count * target_rate / source_rate))
+        return np.interp(
+            np.linspace(0, source_count - 1, target_count),
+            np.arange(source_count),
+            samples,
+        ).astype(np.float32)
+
+    def _normalize(self, samples):
+        """按峰值归一化音频，补偿麦克风采集时的音量衰减。"""
+        import numpy as np
+
+        peak = float(np.abs(samples).max())
+        if peak > 0.01:
+            samples = samples / peak * 0.9
+        return samples.astype(np.float32)
+
     def _transcribe_local(self, audio):
-        """用本地模型把录音转换为中文文本。"""
+        """用本地 SenseVoice 模型把录音转换为中文文本。"""
         import numpy as np
 
         raw = audio.get_raw_data()
         samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-
-        # faster-whisper 要求输入为 16 kHz。麦克风实际采样率可能不同，
-        # 这里用线性插值把音频重采样到目标采样率。
-        source_rate = audio.sample_rate
-        target_rate = 16000
-        if source_rate != target_rate:
-            source_count = len(samples)
-            target_count = int(round(source_count * target_rate / source_rate))
-            source_positions = np.arange(source_count)
-            target_positions = np.linspace(0, source_count - 1, target_count)
-            samples = np.interp(target_positions, source_positions, samples).astype(np.float32)
+        samples = self._to_16k(samples, audio.sample_rate)
+        samples = self._normalize(samples)
 
         model = self._get_local_model()
-        segments, _ = model.transcribe(
-            samples,
-            language="zh",
-            beam_size=config.STT_BEAM_SIZE,
-            vad_filter=True,
-            initial_prompt=config.STT_INITIAL_PROMPT,
-        )
-        text = "".join(segment.text for segment in segments)
+        stream = model.create_stream()
+        stream.accept_waveform(16000, samples)
+        model.decode_stream(stream)
+        text = str(stream.result.text)
 
-        # 小模型可能输出繁体字，这里统一转换为简体。
         if config.STT_CHINESE_CONVERTER is not None:
             text = config.STT_CHINESE_CONVERTER.convert(text)
-
-        # 按配置修正同音误识别片段。
         for wrong, correct in config.STT_CORRECTIONS.items():
             text = text.replace(wrong, correct)
-
         return text.strip() or None
 
     def _transcribe_online(self, audio):

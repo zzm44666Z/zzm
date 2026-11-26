@@ -1,18 +1,21 @@
 """下载本地语音识别模型文件。
 
-本脚本从国内镜像站获取 faster-whisper tiny 模型的四个文件，并把它们
-保存到项目的 models/faster-whisper-tiny 目录。脚本会带上浏览器标识，
-因为镜像站会拒绝没有标识的请求。
+本脚本从国内镜像站获取 SenseVoice int8 中文识别模型，保存到项目的
+models/sensevoice-int8 目录。脚本会带上浏览器标识，因为镜像站会拒绝
+没有标识的请求。
 """
 
 import os
 import urllib.request
 
-BASE_URL = "https://hf-mirror.com/SYSTRAN/faster-whisper-tiny/resolve/main/"
-TARGET_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "models", "faster-whisper-tiny"
+BASE_URL = (
+    "https://hf-mirror.com/csukuangfj/"
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main/"
 )
-MODEL_FILES = ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin")
+TARGET_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "models", "sensevoice-int8"
+)
+MODEL_FILES = ("model.int8.onnx", "tokens.txt")
 
 
 def download_file(name):
@@ -22,7 +25,7 @@ def download_file(name):
         BASE_URL + name, headers={"User-Agent": "Mozilla/5.0"}
     )
     print(f"正在下载 {name} ...", flush=True)
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with urllib.request.urlopen(request, timeout=180) as response:
         with open(path, "wb") as output:
             total = int(response.headers.get("Content-Length", 0))
             downloaded = 0
