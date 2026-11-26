@@ -13,10 +13,11 @@ import config
 class SpeechRecognizer:
     """封装录音、环境噪声校准与语音转文字的完整流程。"""
 
-    def __init__(self, engine=None):
+    def __init__(self, engine=None, mic_device=None):
         """初始化识别器；本地模型采用懒加载，避免拖慢程序启动。"""
         self.engine = config.STT_ENGINE if engine is None else engine
         self.language = config.LANGUAGE
+        self.mic_device = mic_device
         self.recognizer = sr.Recognizer()
         self.recognizer.dynamic_energy_threshold = True
         self._calibrated = False
@@ -112,6 +113,14 @@ class SpeechRecognizer:
         except sr.RequestError as exc:
             raise RuntimeError(f"语音识别服务请求失败：{exc}") from exc
 
+    def transcribe_audio(self, audio):
+        """把一段 AudioData 交给当前识别后端，返回中文文本。"""
+        if self.engine == "local":
+            return self._transcribe_local(audio)
+        if self.engine == "online":
+            return self._transcribe_online(audio)
+        raise RuntimeError(f"未知的语音识别后端：{self.engine}")
+
     def listen_once(self):
         """阻塞式监听一次，返回识别到的中文文本。
 
@@ -120,8 +129,20 @@ class SpeechRecognizer:
         audio = self._record()
         if audio is None:
             return None
-        if self.engine == "local":
-            return self._transcribe_local(audio)
-        if self.engine == "online":
-            return self._transcribe_online(audio)
-        raise RuntimeError(f"未知的语音识别后端：{self.engine}")
+        return self.transcribe_audio(audio)
+
+    def record_direct(self, seconds=None):
+        """用直录器按固定秒数录音，返回音频对象与峰值。"""
+        from mic import DirectMic
+
+        duration = config.PUSH_TO_TALK_SECONDS if seconds is None else seconds
+        mic = DirectMic(self.mic_device)
+        audio = mic.record(duration)
+        return audio, mic.peak(audio), mic.describe()
+
+    def listen_once_direct(self, seconds=None):
+        """直录指定秒数并整段识别；峰值过低时直接返回 None。"""
+        audio, peak, _ = self.record_direct(seconds)
+        if peak < config.MIC_MIN_PEAK:
+            return None
+        return self.transcribe_audio(audio)

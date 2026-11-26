@@ -58,6 +58,24 @@ LISTEN_TIMEOUT = 12
 # 单句语音的最长秒数，超时后自动结束录音。
 PHRASE_TIME_LIMIT = 6
 
+
+def _optional_int(value):
+    """把环境变量转换为整数；空值或非数字返回 None。"""
+    try:
+        return int(value) if value not in (None, "") else None
+    except ValueError:
+        return None
+
+
+# 麦克风设备索引。None 表示系统默认设备，用户可通过环境变量指定其他设备。
+MIC_DEVICE_INDEX = _optional_int(os.getenv("VOICE_BOT_MIC_DEVICE"))
+
+# 按键说话模式下每次录制的秒数。整段录音交给识别器，避免自动断句截断短指令。
+PUSH_TO_TALK_SECONDS = float(os.getenv("VOICE_BOT_RECORD_SECONDS", "4"))
+
+# 判定“采到声音”的最小峰值；低于该值意味着当前设备可能没有采集到人声。
+MIC_MIN_PEAK = int(os.getenv("VOICE_BOT_MIC_MIN_PEAK", "300"))
+
 # edge-tts 提供的中文女声名称（公开可用的语音标识）。
 TTS_VOICE = "zh-CN-XiaoxiaoNeural"
 

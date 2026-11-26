@@ -27,6 +27,11 @@ HELP_TEXT = """支持的语音指令：
   默认直接说指令即可；加 --wake-word 参数后，需要先说“小爱同学”。
   唤醒词模式下可以说“小爱同学 打开记事本”，也可以单独说“小爱同学”后再下指令。
 
+按键说话：
+  --push-to-talk 使用直录模式。用户按回车后说一句完整指令，程序录满固定秒数再识别，
+  该模式绕开自动断句，适合识别短指令不完整的情形。
+  --mic-device N 可指定麦克风设备索引，--list-mics 可列出全部输入设备。
+
 解析方式：
   --parser auto   模型优先，调用失败时回退规则解析（默认）
   --parser llm    仅使用大语言模型，不回退
@@ -49,6 +54,7 @@ class VoiceBot:
         parser_mode="auto",
         show_parser=False,
         wake_word=None,
+        mic_device=None,
     ):
         """初始化机器人；文本模式下不加载麦克风与语音合成模块。"""
         from commands import CommandParser
@@ -71,9 +77,11 @@ class VoiceBot:
         self.show_parser = show_parser
         self.wake_word_enabled = WAKE_WORD_ENABLED if wake_word is None else wake_word
         self.awake = not self.wake_word_enabled
+        self.push_to_talk = False
         self.use_llm = LLM_ENABLED and self.llm.configured and parser_mode != "rule"
         self.executor = Executor()
         self.voice_enabled = voice_enabled
+        self.mic_device = mic_device
         self.recognizer = None
         self.speaker = None
 
@@ -81,7 +89,7 @@ class VoiceBot:
             from stt import SpeechRecognizer
             from tts import Speaker
 
-            self.recognizer = SpeechRecognizer()
+            self.recognizer = SpeechRecognizer(mic_device=mic_device)
             self.speaker = Speaker()
 
     def resolve_command(self, text):
@@ -128,14 +136,17 @@ class VoiceBot:
         self.feedback(f"即将执行{action_name}，请说“确认”以继续。")
         if self.recognizer is None:
             return False
-        reply = self.recognizer.listen_once()
+        reply = (
+            self.recognizer.listen_once_direct(2)
+            if self.push_to_talk
+            else self.recognizer.listen_once()
+        )
         if not reply:
             return False
         return any(word in reply for word in ("确认", "确定", "是的", "继续", "好的"))
 
     def handle(self, text):
         """处理一条指令，返回 False 表示应当退出主循环。"""
-        print(f"你：{text}", flush=True)
         command, source = self.resolve_command(text)
         if self.show_parser:
             print(f"[解析来源] {source}", flush=True)
@@ -164,6 +175,23 @@ class VoiceBot:
             self.feedback(f"操作执行失败：{exc}")
         return True
 
+    def _process_text(self, text):
+        """处理一条识别结果，返回 False 表示应当退出主循环。"""
+        if not text:
+            print(f"{BOT_NAME}：未听清，请再说一次。", flush=True)
+            return True
+        print(f"你：{text}", flush=True)
+        should_handle, processed, notice = self.apply_wake_word(text)
+        if notice:
+            self.feedback(notice)
+        if not should_handle:
+            return True
+        clean_text = processed.strip(" ，,。！!~")
+        if clean_text in ("打开", "开启"):
+            self.feedback("请说完整目标，例如：打开记事本、打开计算器、打开百度。")
+            return True
+        return self.handle(processed)
+
     def run(self):
         """启动持续语音监听循环。"""
         if self.wake_word_enabled:
@@ -177,25 +205,40 @@ class VoiceBot:
             except RuntimeError as exc:
                 self.feedback(f"语音识别出现问题：{exc}")
                 continue
-            if not text:
-                print(f"{BOT_NAME}：未听清，请再说一次。", flush=True)
+            if not self._process_text(text):
+                break
+
+    def run_push_to_talk(self):
+        """启动按键说话模式，按回车后录制整段语音再识别。"""
+        from config import MIC_MIN_PEAK, PUSH_TO_TALK_SECONDS
+        from mic import DirectMic
+
+        self.push_to_talk = True
+        self.feedback(
+            f"已进入按键说话模式，每次录音 {PUSH_TO_TALK_SECONDS} 秒。请按回车后说一句完整指令。"
+        )
+        print(f"[当前麦克风] {DirectMic(self.mic_device).describe()}", flush=True)
+        while True:
+            try:
+                input("\n按回车开始说话... ")
+            except EOFError:
+                break
+            try:
+                audio, peak, device = self.recognizer.record_direct()
+                print(f"[麦克风] {device}，峰值 {peak}", flush=True)
+                if peak < MIC_MIN_PEAK:
+                    print("[麦克风] 未采到足够声音，请检查设备索引或靠近麦克风。", flush=True)
+                    continue
+                text = self.recognizer.transcribe_audio(audio)
+            except Exception as exc:
+                self.feedback(f"语音识别出现问题：{exc}")
                 continue
-            should_handle, processed, notice = self.apply_wake_word(text)
-            if notice:
-                self.feedback(notice)
-            if not should_handle:
-                continue
-            if not self.handle(processed):
+            if not self._process_text(text):
                 break
 
     def run_text(self, text):
         """在文本模式下执行单条指令。"""
-        should_handle, processed, notice = self.apply_wake_word(text)
-        if notice:
-            print(f"{BOT_NAME}：{notice}", flush=True)
-        if not should_handle:
-            return
-        self.handle(processed)
+        self._process_text(text)
 
 
 def main():
@@ -215,7 +258,30 @@ def main():
         action="store_true",
         help=f"启用{BOT_NAME}唤醒词模式，默认关闭",
     )
+    parser.add_argument(
+        "--push-to-talk",
+        action="store_true",
+        help="启用按键说话模式，按回车后录制整段语音再识别",
+    )
+    parser.add_argument(
+        "--mic-device",
+        type=int,
+        default=None,
+        help="指定麦克风设备索引；不指定时使用系统默认设备",
+    )
+    parser.add_argument(
+        "--list-mics",
+        action="store_true",
+        help="列出全部可用麦克风设备索引",
+    )
     args = parser.parse_args()
+
+    if args.list_mics:
+        from mic import DirectMic
+
+        for item in DirectMic.list_devices():
+            print(f"{item['index']}: {item['name']} ({item['rate']} Hz)")
+        return
 
     if args.list_commands:
         print(HELP_TEXT)
@@ -227,16 +293,22 @@ def main():
             parser_mode=args.parser,
             show_parser=args.show_parser,
             wake_word=args.wake_word,
+            mic_device=args.mic_device,
         ).run_text(args.text)
         return
 
     try:
-        VoiceBot(
+        bot = VoiceBot(
             voice_enabled=True,
             parser_mode=args.parser,
             show_parser=args.show_parser,
             wake_word=args.wake_word,
-        ).run()
+            mic_device=args.mic_device,
+        )
+        if args.push_to_talk:
+            bot.run_push_to_talk()
+        else:
+            bot.run()
     except KeyboardInterrupt:
         print(f"\n{BOT_NAME}：程序已被用户中断。", flush=True)
 
