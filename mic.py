@@ -71,15 +71,28 @@ class DirectMic:
                 frames_per_buffer=chunk,
             )
             frames = []
+            overflow_chunks = 0
             total_chunks = int(round(sample_rate * seconds / chunk))
             for _ in range(total_chunks):
-                frames.append(stream.read(chunk, exception_on_overflow=False))
+                try:
+                    frames.append(stream.read(chunk, exception_on_overflow=True))
+                except OSError:
+                    # 缓冲区溢出时用静音补齐，保持时长不变，并把次数交给上层显示。
+                    overflow_chunks += 1
+                    frames.append(b"\x00\x00" * chunk)
             raw = b"".join(frames)
-            return sr.AudioData(raw, sample_rate, 2)
+            result = sr.AudioData(raw, sample_rate, 2)
+            setattr(result, "overflow_chunks", overflow_chunks)
+            return result
         finally:
             if stream is not None:
                 stream.close()
             audio.terminate()
+
+    @staticmethod
+    def duration(audio_data):
+        """返回音频对象的实际时长，单位为秒。"""
+        return len(audio_data.get_raw_data()) / (2 * audio_data.sample_rate)
 
     @staticmethod
     def peak(audio_data):

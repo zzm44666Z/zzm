@@ -64,10 +64,13 @@ python main.py --text "小爱同学 截图" --wake-word   # 文本方式测试�
 
 ```bash
 python main.py --push-to-talk                         # 默认麦克风，每次录 4 秒
+python main.py --push-to-talk --record-seconds 6       # 每次录 6 秒，避免说得慢时尾部被截断
 python main.py --push-to-talk --mic-device 5          # 指定 5 号麦克风
 python main.py --list-mics                            # 列出所有输入设备
-VOICE_BOT_RECORD_SECONDS=6 python main.py --push-to-talk  # 把录音时长改为 6 秒
+VOICE_BOT_RECORD_SECONDS=6 python main.py --push-to-talk  # 通过环境变量设置默认录音时长
 ```
+
+按键说话模式会在屏幕上显示本次录音的实际时长和缓冲区溢出次数。缓冲区溢出表示采集过程曾丢失数据，程序会用静音补齐并保持录音时长不变，同时提示本次音频可能不完整。
 
 程序提供三种意图解析模式，可以通过 `--parser` 参数选择：
 

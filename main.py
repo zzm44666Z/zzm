@@ -27,9 +27,10 @@ HELP_TEXT = """支持的语音指令：
   默认直接说指令即可；加 --wake-word 参数后，需要先说“小爱同学”。
   唤醒词模式下可以说“小爱同学 打开记事本”，也可以单独说“小爱同学”后再下指令。
 
-按键说话：
+  按键说话：
   --push-to-talk 使用直录模式。用户按回车后说一句完整指令，程序录满固定秒数再识别，
   该模式绕开自动断句，适合识别短指令不完整的情形。
+  --record-seconds 6 可把每次录音时长改为 6 秒，避免说得慢时尾部被截断。
   --mic-device N 可指定麦克风设备索引，--list-mics 可列出全部输入设备。
 
 解析方式：
@@ -55,6 +56,7 @@ class VoiceBot:
         show_parser=False,
         wake_word=None,
         mic_device=None,
+        record_seconds=None,
     ):
         """初始化机器人；文本模式下不加载麦克风与语音合成模块。"""
         from commands import CommandParser
@@ -82,6 +84,7 @@ class VoiceBot:
         self.executor = Executor()
         self.voice_enabled = voice_enabled
         self.mic_device = mic_device
+        self.record_seconds = record_seconds
         self.recognizer = None
         self.speaker = None
 
@@ -214,8 +217,9 @@ class VoiceBot:
         from mic import DirectMic
 
         self.push_to_talk = True
+        seconds = self.record_seconds if self.record_seconds is not None else PUSH_TO_TALK_SECONDS
         self.feedback(
-            f"已进入按键说话模式，每次录音 {PUSH_TO_TALK_SECONDS} 秒。请按回车后说一句完整指令。"
+            f"已进入按键说话模式，每次录音 {seconds} 秒。请按回车后说一句完整指令。"
         )
         print(f"[当前麦克风] {DirectMic(self.mic_device).describe()}", flush=True)
         while True:
@@ -224,8 +228,13 @@ class VoiceBot:
             except EOFError:
                 break
             try:
-                audio, peak, device = self.recognizer.record_direct()
+                audio, peak, device = self.recognizer.record_direct(seconds)
+                duration = DirectMic.duration(audio)
+                overflow = getattr(audio, "overflow_chunks", 0)
                 print(f"[麦克风] {device}，峰值 {peak}", flush=True)
+                print(f"[录音] 时长 {duration:.2f} 秒，缓冲区溢出 {overflow} 次", flush=True)
+                if overflow:
+                    print("[录音] 检测到缓冲区溢出，本次音频可能不完整。", flush=True)
                 if peak < MIC_MIN_PEAK:
                     print("[麦克风] 未采到足够声音，请检查设备索引或靠近麦克风。", flush=True)
                     continue
@@ -270,6 +279,12 @@ def main():
         help="指定麦克风设备索引；不指定时使用系统默认设备",
     )
     parser.add_argument(
+        "--record-seconds",
+        type=float,
+        default=None,
+        help="按键说话模式下每次录音的秒数；默认由 VOICE_BOT_RECORD_SECONDS 指定",
+    )
+    parser.add_argument(
         "--list-mics",
         action="store_true",
         help="列出全部可用麦克风设备索引",
@@ -294,6 +309,7 @@ def main():
             show_parser=args.show_parser,
             wake_word=args.wake_word,
             mic_device=args.mic_device,
+            record_seconds=args.record_seconds,
         ).run_text(args.text)
         return
 
@@ -304,6 +320,7 @@ def main():
             show_parser=args.show_parser,
             wake_word=args.wake_word,
             mic_device=args.mic_device,
+            record_seconds=args.record_seconds,
         )
         if args.push_to_talk:
             bot.run_push_to_talk()
