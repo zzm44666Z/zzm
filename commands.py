@@ -57,12 +57,19 @@ class CommandParser:
         """把一段文本解析为 Command 对象；无法识别时返回 unknown 动作。"""
         content = text.strip()
 
-        # 退出与帮助类指令优先匹配，避免被其他规则截断。
+        # 文字输入类指令优先匹配，避免正文中的“你好”等词被误判为问候。
+        type_match = re.search(r"(?:输入|打出)\s*(.+)", content)
+        if type_match:
+            return Command(action="type_text", params={"text": type_match.group(1).strip()}, reply="")
+
+        # 退出与帮助类指令随后匹配，避免被其他规则截断。
         if any(word in content for word in ("退出", "再见", "拜拜", "关闭程序")):
             return Command(action="exit", reply="再见，语音控制机器人已停止。")
         if any(word in content for word in ("帮助", "你能做什么", "功能列表")):
             return Command(action="help", reply="")
-        if any(word in content for word in ("你好", "嗨", "hi", "hello")):
+
+        # 问候语只在整句都是问候内容时才匹配。
+        if re.match(r"^(你好|您好|嗨|hi|hello)[。！!.\s]*$", content, re.IGNORECASE):
             return Command(action="greet", reply="您好，我在。请说出您想执行的操作。")
 
         # 打开类指令：先匹配内置程序，再匹配常用网站。
@@ -93,11 +100,6 @@ class CommandParser:
             return Command(action="change_volume", params={"delta": 10}, reply="")
         if any(word in content for word in ("音量调小", "音量减小", "声音小一点", "声音调小")):
             return Command(action="change_volume", params={"delta": -10}, reply="")
-
-        # 文字输入类指令。
-        type_match = re.search(r"(?:输入|打出)\s*(.+)", content)
-        if type_match:
-            return Command(action="type_text", params={"text": type_match.group(1).strip()}, reply="")
 
         # 快捷键类指令。
         hotkey_match = re.search(r"(?:按|按下)\s*([\u4e00-\u9fa5]+)", content)

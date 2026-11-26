@@ -63,11 +63,13 @@ class Executor:
 
     @staticmethod
     def _volume_control():
-        """获取 Windows 主音量控制接口。"""
+        """获取 Windows 主音量控制接口，兼容不同版本的 pycaw。"""
         if not _PYCAW_AVAILABLE:
             raise RuntimeError("当前环境不支持音量控制。")
-        devices = AudioUtilities.GetSpeakers()
-        interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        device = AudioUtilities.GetSpeakers()
+        if hasattr(device, "EndpointVolume"):
+            return device.EndpointVolume
+        interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
         return cast(interface, POINTER(IAudioEndpointVolume))
 
     def open_app(self, name):
