@@ -21,6 +21,10 @@ except ImportError:
     _PYCAW_AVAILABLE = False
 
 
+# 保存已经启动但尚未退出的子进程对象，避免 Popen 被回收时产生 ResourceWarning。
+_LAUNCHED_PROCESSES = []
+
+
 # 常见 Windows 程序名称到可执行文件的映射。
 APP_ALIASES = {
     "记事本": "notepad.exe",
@@ -77,7 +81,8 @@ class Executor:
         executable = APP_ALIASES.get(name)
         if executable is None:
             return f"我不知道如何打开“{name}”。"
-        subprocess.Popen(executable, shell=True)
+        process = subprocess.Popen(executable, shell=True)
+        _LAUNCHED_PROCESSES.append(process)
         return f"正在打开{name}。"
 
     def open_website(self, name):
