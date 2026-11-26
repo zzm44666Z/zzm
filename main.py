@@ -23,21 +23,42 @@ HELP_TEXT = """支持的语音指令：
   7. 系统操作：锁屏（需要语音二次确认）
   8. 对话控制：你好、帮助、退出
 
+解析方式：
+  --parser auto   模型优先，调用失败时回退规则解析（默认）
+  --parser llm    仅使用大语言模型，不回退
+  --parser rule   仅使用关键词规则
+
 使用方式：
   语音模式：python main.py
   文本模式：python main.py --text "打开记事本"
-  查看指令：python main.py --list-commands"""
+  查看指令：python main.py --list-commands
+  显示解析来源：python main.py --text "打开记事本" --show-parser"""
 
 
 class VoiceBot:
     """协调语音识别、指令解析、操作执行与语音反馈的核心对象。"""
 
-    def __init__(self, voice_enabled=True):
+    def __init__(self, voice_enabled=True, parser_mode="auto", show_parser=False):
         """初始化机器人；文本模式下不加载麦克风与语音合成模块。"""
         from commands import CommandParser
+        from config import (
+            LLM_API_KEY,
+            LLM_BASE_URL,
+            LLM_ENABLED,
+            LLM_MODEL,
+            LLM_TEMPERATURE,
+            LLM_TIMEOUT,
+        )
         from executor import Executor
+        from llm import LLMParser
 
-        self.parser = CommandParser()
+        self.rule_parser = CommandParser()
+        self.llm = LLMParser(
+            LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_TIMEOUT, LLM_TEMPERATURE
+        )
+        self.parser_mode = parser_mode
+        self.show_parser = show_parser
+        self.use_llm = LLM_ENABLED and self.llm.configured and parser_mode != "rule"
         self.executor = Executor()
         self.voice_enabled = voice_enabled
         self.recognizer = None
@@ -49,6 +70,20 @@ class VoiceBot:
 
             self.recognizer = SpeechRecognizer()
             self.speaker = Speaker()
+
+    def resolve_command(self, text):
+        """按配置选择解析通道，返回指令对象与解析来源。"""
+        from commands import Command
+
+        if self.parser_mode == "rule":
+            return self.rule_parser.parse(text), "规则解析"
+        if self.use_llm:
+            command = self.llm.parse(text)
+            if command is not None:
+                return command, "模型识别"
+            if self.parser_mode == "llm":
+                return Command(action="unknown", reply="模型未能返回有效指令。"), "模型识别"
+        return self.rule_parser.parse(text), "规则解析"
 
     def feedback(self, text):
         """在屏幕上打印反馈文本，并在语音模式下同步播报。"""
@@ -69,7 +104,9 @@ class VoiceBot:
     def handle(self, text):
         """处理一条指令，返回 False 表示应当退出主循环。"""
         print(f"你：{text}", flush=True)
-        command = self.parser.parse(text)
+        command, source = self.resolve_command(text)
+        if self.show_parser:
+            print(f"[解析来源] {source}", flush=True)
 
         if command.action == "exit":
             self.feedback(command.reply)
@@ -120,6 +157,13 @@ def main():
     parser = argparse.ArgumentParser(description="语音控制电脑机器人")
     parser.add_argument("--text", help="文本模式：直接输入指令，无需麦克风")
     parser.add_argument("--list-commands", action="store_true", help="列出支持的指令")
+    parser.add_argument(
+        "--parser",
+        choices=["auto", "llm", "rule"],
+        default="auto",
+        help="意图解析方式，默认 auto",
+    )
+    parser.add_argument("--show-parser", action="store_true", help="显示每条指令的解析来源")
     args = parser.parse_args()
 
     if args.list_commands:
@@ -127,11 +171,19 @@ def main():
         return
 
     if args.text:
-        VoiceBot(voice_enabled=False).run_text(args.text)
+        VoiceBot(
+            voice_enabled=False,
+            parser_mode=args.parser,
+            show_parser=args.show_parser,
+        ).run_text(args.text)
         return
 
     try:
-        VoiceBot(voice_enabled=True).run()
+        VoiceBot(
+            voice_enabled=True,
+            parser_mode=args.parser,
+            show_parser=args.show_parser,
+        ).run()
     except KeyboardInterrupt:
         print("\n机器人：程序已被用户中断。", flush=True)
 

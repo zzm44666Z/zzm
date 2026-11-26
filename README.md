@@ -45,6 +45,45 @@ python main.py --text "打开记事本"
 python main.py --list-commands
 ```
 
+程序提供三种意图解析模式，可以通过 `--parser` 参数选择：
+
+```bash
+python main.py --parser auto     # 模型优先，失败时回退规则（默认）
+python main.py --parser llm      # 仅使用大语言模型
+python main.py --parser rule     # 仅使用关键词规则
+```
+
+加上 `--show-parser` 参数后，程序会在每条指令后显示实际采用的解析来源：
+
+```bash
+python main.py --text "把声音调小一点" --show-parser
+```
+
+## 大语言模型配置
+
+程序通过环境变量读取模型连接参数。使用者需要先设置密钥，再启动程序：
+
+```bash
+# Windows PowerShell 示例
+$env:VOICE_BOT_LLM_API_KEY = "你的密钥"
+$env:VOICE_BOT_LLM_BASE_URL = "https://api.openai.com/v1"
+$env:VOICE_BOT_LLM_MODEL = "gpt-4o-mini"
+```
+
+三个环境变量的含义如下：
+
+| 变量名 | 作用 | 默认值 |
+|--------|------|--------|
+| `VOICE_BOT_LLM_API_KEY` | 服务商提供的 API 密钥 | 空 |
+| `VOICE_BOT_LLM_BASE_URL` | 兼容接口的服务地址 | `https://api.openai.com/v1` |
+| `VOICE_BOT_LLM_MODEL` | 模型 ID，需按服务商文档填写 | `gpt-4o-mini` |
+
+任何实现 OpenAI 兼容 Chat Completions 接口的服务都可以通过修改 `VOICE_BOT_LLM_BASE_URL` 接入。程序向 `{BASE_URL}/chat/completions` 发送 `POST` 请求，并使用 `Authorization: Bearer` 头传递密钥。默认模型名仅作为示例，使用者应按所选服务商的文档填写准确的模型 ID。
+
+未设置密钥时，程序自动使用关键词规则解析，不会发出模型请求。在 `auto` 模式下，模型调用失败、返回格式错误或输出越权动作时，程序也会回退到关键词规则。
+
+模型输出只会被接受为动作白名单内的合法指令。程序会校验参数类型与数值范围，程序名、网站名和快捷键名必须出现在内置列表中。锁屏操作的敏感标志由代码决定，模型无法自行绕过二次确认。
+
 ## 项目结构
 
 | 文件 | 职责 |
@@ -53,13 +92,14 @@ python main.py --list-commands
 | `config.py` | 集中存放语言、录音时长、语音角色等可调参数 |
 | `stt.py` | 语音识别，把麦克风输入转换为中文文本 |
 | `tts.py` | 语音合成，把反馈文本播报为中文语音 |
-| `commands.py` | 指令解析，把自然语言匹配为结构化动作 |
+| `commands.py` | 关键词规则解析，作为模型不可用时的降级通道 |
+| `llm.py` | 大语言模型意图识别，负责请求、解析与白名单校验 |
 | `executor.py` | 操作执行，调用系统接口完成具体任务 |
 | `requirements.txt` | 依赖清单 |
 
 ## 技术说明
 
-语音识别部分使用 SpeechRecognition 库调用 Google Web Speech 的公开识别接口，并把识别语言设置为 `zh-CN`。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。
+语音识别部分使用 SpeechRecognition 库调用 Google Web Speech 的公开识别接口，并把识别语言设置为 `zh-CN`。语音合成部分使用 edge-tts 生成中文语音，再由 pygame 播放生成的临时音频文件。电脑操作部分使用 PyAutoGUI 处理鼠标、键盘与截图，使用 pycaw 读取和修改 Windows 主音量。意图识别部分在配置密钥后改用大语言模型，请求格式遵循 Chat Completions 接口规范，请求体包含 `model`、`messages`、`temperature` 与 `response_format` 字段，响应内容从 `choices[0].message.content` 读取。大语言模型模块使用标准库的 `urllib.request` 发起请求，因此接入该功能不需要安装额外依赖。
 
 ## 已知限制
 
@@ -69,7 +109,9 @@ python main.py --list-commands
 2. 语音合成依赖微软 Edge 的在线语音服务，离线环境无法生成语音。
 3. 识别准确率会受到麦克风质量、环境噪声和发音清晰度的影响。
 4. 音量控制功能依赖 Windows 音频设备，没有可用音频设备时会返回错误提示。
-5. 当前版本采用关键词规则解析指令，只能识别“已实现的功能”中列出的表达方式。
+5. 关键词规则解析器只能识别固定表达方式，模型模式可以缓解这一限制。
+6. 大语言模型识别需要用户自行提供密钥，调用是否产生费用取决于服务商的计费规则。
+7. 大语言模型只输出动作分类，不会扩展程序本身的操作能力；白名单之外的操作仍然无法执行。
 
 ## 参考资料（MLA 格式）
 
@@ -78,3 +120,4 @@ python main.py --list-commands
 - "PyAutoGUI 0.9.54." *PyPI*, Python Software Foundation, pypi.org/project/PyAutoGUI/. Accessed 26 Nov. 2026.
 - "pycaw." *PyPI*, Python Software Foundation, pypi.org/project/pycaw/. Accessed 26 Nov. 2026.
 - "PyAudio 0.2.14." *PyPI*, Python Software Foundation, pypi.org/project/PyAudio/. Accessed 26 Nov. 2026.
+- "OpenAI API Specification." *GitHub*, OpenAI, raw.githubusercontent.com/openai/openai-openapi/master/openapi.yaml. Accessed 26 Nov. 2026.
