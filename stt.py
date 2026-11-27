@@ -129,7 +129,11 @@ class SpeechRecognizer:
         return self.transcribe_audio(audio)
 
     def listen_until_speech(self, timeout=None):
-        """用直录 VAD 等待一句话，识别后返回中文文本。"""
+        """用直录 VAD 等待一句话，识别后返回中文文本。
+
+        返回值区分两种空结果：None 表示超时未检测到人声（用户还在思考，属正常
+        情况），空字符串表示采到了声音但识别器没转写出文字（需要提示用户）。
+        """
         from mic import DirectMic
 
         audio = DirectMic(self.mic_device).listen(timeout)
@@ -141,8 +145,9 @@ class SpeechRecognizer:
             flush=True,
         )
         if DirectMic.peak(audio) < config.MIC_MIN_PEAK:
-            return None
-        return self.transcribe_audio(audio)
+            return ""
+        text = self.transcribe_audio(audio)
+        return "" if not text else text
 
     def listen_once(self):
         """阻塞式监听一次；默认使用直录 VAD，可通过配置回退到旧通道。"""

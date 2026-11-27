@@ -180,9 +180,16 @@ class VoiceBot:
         return True
 
     def _process_text(self, text):
-        """处理一条识别结果，返回 False 表示应当退出主循环。"""
+        """处理一条识别结果，返回 False 表示应当退出主循环。
+
+        text 为 None 表示超时未检测到人声，属于用户仍在思考的正常情况，
+        静默回到监听即可，不再播报提示打断对话；空字符串才表示采到了声音
+        但没识别出文字，需要提醒用户重说。
+        """
+        if text is None:
+            return True
         if not text:
-            print(f"{BOT_NAME}：未听清，请再说一次。", flush=True)
+            self.feedback("没听清，请再说一次。")
             return True
         print(f"你：{text}", flush=True)
         should_handle, processed, notice = self.apply_wake_word(text)
@@ -196,6 +203,14 @@ class VoiceBot:
             return True
         return self.handle(processed)
 
+    def _warm_up_model(self):
+        """在后台加载本地识别模型，缩短首句指令的等待时间。"""
+        try:
+            self.recognizer._get_local_model()
+            print("[预热] 本地识别模型已加载完成。", flush=True)
+        except Exception as exc:
+            print(f"[预热] 模型加载失败：{exc}", flush=True)
+
     def run(self):
         """启动持续语音监听循环。"""
         if self.wake_word_enabled:
@@ -203,6 +218,13 @@ class VoiceBot:
         else:
             greeting = f"您好，我是{BOT_NAME}，已就绪。请说出指令，或说帮助查看功能。"
         self.feedback(greeting)
+        # 在后台预热本地识别模型，让首句指令无需等待模型加载。
+        if self.recognizer is not None and self.recognizer.engine == "local":
+            import threading
+
+            threading.Thread(
+                target=self._warm_up_model, daemon=True, name="model-warmup"
+            ).start()
         while True:
             try:
                 text = self.recognizer.listen_once()

@@ -1,12 +1,16 @@
 """麦克风直录模块。
 
 本模块使用 PyAudio 直接读取麦克风原始音频，不经过 SpeechRecognition 的
-能量阈值检测和自动断句。程序按固定时长录音，再把完整音频交给识别模块，
-以此避免短指令被截断。
+能量阈值检测和自动断句。程序按声音的有无判断一句话的开始与结束，再把
+完整音频交给识别模块，以此避免短指令被截断。
+
+为了降低连续对话的延迟，DirectMic 会复用同一个 PyAudio 实例与输入流，
+而不是每一轮监听都重新初始化声卡。
 """
 
 from collections import deque
 
+import numpy as np
 import pyaudio
 import speech_recognition as sr
 
@@ -20,6 +24,32 @@ class DirectMic:
         """初始化直录器；None 表示使用系统默认输入设备。"""
         configured = config.MIC_DEVICE_INDEX
         self.device_index = device_index if device_index is not None else configured
+        self._audio = None
+        self._listen_stream = None
+
+    def _get_audio(self):
+        """懒加载并复用 PyAudio 实例，避免每次监听都重新初始化声卡。"""
+        if self._audio is None:
+            self._audio = pyaudio.PyAudio()
+        return self._audio
+
+    def _device_info(self, audio):
+        """获取当前配置对应的输入设备信息。"""
+        if self.device_index is None:
+            return audio.get_default_input_device_info()
+        return audio.get_device_info_by_index(self.device_index)
+
+    def close(self):
+        """释放长期持有的输入流与 PyAudio 实例。"""
+        if self._listen_stream is not None:
+            try:
+                self._listen_stream.close()
+            except Exception:
+                pass
+            self._listen_stream = None
+        if self._audio is not None:
+            self._audio.terminate()
+            self._audio = None
 
     @staticmethod
     def list_devices():
@@ -45,23 +75,17 @@ class DirectMic:
         """返回当前输入设备的可读描述，便于在屏幕上显示诊断信息。"""
         audio = pyaudio.PyAudio()
         try:
-            if self.device_index is None:
-                info = audio.get_default_input_device_info()
-            else:
-                info = audio.get_device_info_by_index(self.device_index)
+            info = self._device_info(audio)
             return f"{info.get('name')}（索引 {info.get('index')}，{int(info.get('defaultSampleRate'))} Hz）"
         finally:
             audio.terminate()
 
     def record(self, seconds):
         """录制指定秒数的音频，返回 SpeechRecognition 的 AudioData。"""
-        audio = pyaudio.PyAudio()
+        audio = self._get_audio()
         stream = None
         try:
-            if self.device_index is None:
-                info = audio.get_default_input_device_info()
-            else:
-                info = audio.get_device_info_by_index(self.device_index)
+            info = self._device_info(audio)
             sample_rate = int(info.get("defaultSampleRate", 16000))
             chunk = max(256, int(sample_rate * 0.05))
             stream = audio.open(
@@ -89,13 +113,10 @@ class DirectMic:
         finally:
             if stream is not None:
                 stream.close()
-            audio.terminate()
 
     @staticmethod
     def _peak_bytes(data):
         """返回原始 PCM 数据块的最大采样幅值。"""
-        import numpy as np
-
         samples = np.frombuffer(data, dtype="<i2")
         if samples.size == 0:
             return 0
@@ -113,28 +134,27 @@ class DirectMic:
         """等待用户开口，录下完整一句话后返回音频对象。
 
         本方法先测量环境噪声底，再按自适应阈值判断人声开始，并在连续静音后结束。
-        与固定时长直录相比，该方法不会要求用户卡准录音窗口。
+        噪声底取校准样本的分位数而非最大值，避免一次瞬时噪声把阈值抬得过高，
+        导致后续正常说话始终达不到阈值而白白等到超时。
         """
         timeout = config.LISTEN_TIMEOUT if timeout is None else timeout
         preroll_seconds = config.MIC_PREROLL_SECONDS
         silence_seconds = config.MIC_SILENCE_SECONDS
-        audio = pyaudio.PyAudio()
-        stream = None
+        audio = self._get_audio()
         try:
-            if self.device_index is None:
-                info = audio.get_default_input_device_info()
-            else:
-                info = audio.get_device_info_by_index(self.device_index)
+            info = self._device_info(audio)
             sample_rate = int(info.get("defaultSampleRate", 16000))
             chunk = max(160, int(sample_rate * 0.02))
-            stream = audio.open(
-                format=pyaudio.paInt16,
-                channels=1,
-                rate=sample_rate,
-                input=True,
-                input_device_index=int(info.get("index")),
-                frames_per_buffer=chunk,
-            )
+            if self._listen_stream is None:
+                self._listen_stream = audio.open(
+                    format=pyaudio.paInt16,
+                    channels=1,
+                    rate=sample_rate,
+                    input=True,
+                    input_device_index=int(info.get("index")),
+                    frames_per_buffer=chunk,
+                )
+            stream = self._listen_stream
 
             preroll_length = max(1, int(round(preroll_seconds * sample_rate / chunk)))
             calibration_length = max(
@@ -149,7 +169,9 @@ class DirectMic:
                 preroll.append(data)
                 noise_peaks.append(self._peak_bytes(data))
 
-            noise_floor = max(noise_peaks) if noise_peaks else 0
+            # 用高分位数代替最大值，使偶发的瞬时噪声不会主导阈值。
+            noise_peaks.sort()
+            noise_floor = noise_peaks[int(len(noise_peaks) * 0.75)] if noise_peaks else 0
             threshold = max(int(noise_floor * 2.5), config.MIC_MIN_PEAK)
             frames = []
             speaking = False
@@ -187,9 +209,8 @@ class DirectMic:
             setattr(result, "voice_peak", max(self._peak_bytes(frame) for frame in frames))
             return result
         finally:
-            if stream is not None:
-                stream.close()
-            audio.terminate()
+            # 输入流保持打开以供下一轮复用，这里不做 close。
+            pass
 
     @staticmethod
     def duration(audio_data):
@@ -199,8 +220,6 @@ class DirectMic:
     @staticmethod
     def peak(audio_data):
         """返回音频的最大采样幅值，用于判断麦克风是否采到了声音。"""
-        import numpy as np
-
         samples = np.frombuffer(audio_data.get_raw_data(), dtype="<i2")
         if samples.size == 0:
             return 0
